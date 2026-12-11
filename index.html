@@ -478,7 +478,7 @@ function notify(text) {
 }
 function audit(action,entity) {
   db.audit.push({
-    id:uuid(), at:new Date().toISOString(), actor:user()?.email || "system",
+    id:uuid(), at:new Date().toISOString(), actor:signedInUser?.email || user()?.email || "system",
     action, entity
   });
 }
@@ -893,7 +893,7 @@ function paymentForm(clientId="") {
     ${field("GCash reference (optional)","reference")}
     <p class="muted">Recorded under ${esc(user().email)}.
       Payment date: ${today()}. Overpayments remain as account credit.</p>
-  `,f=>{
+  `,async f=>{
     requireUser();
     if (!admin() && !activeShift()) throw Error("Start a shift first.");
     const selectedClient=db.clients.find(c=>c.id===f.get("clientId"));
@@ -905,12 +905,11 @@ function paymentForm(clientId="") {
       id,receipt:`PAY-${id}`,clientId:f.get("clientId"),
       amount,method:f.get("method"),reference:f.get("reference").trim(),
       date:today(),at:new Date().toISOString(),
-      recorderId:userId,recorderEmail:user().email,
+      recorderId:userId,recorderEmail:signedInUser?.email || user().email,
       shiftId:activeShift()?.id || null
     };
     db.payments.push(p);
-    commit("Payment recorded",p.id);
-    notify("Payment saved locally. No cloud sync is configured.");
+    await commit("Payment recorded",p.id);
   });
 }
 function reversePayment(id) {
