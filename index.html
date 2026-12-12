@@ -694,15 +694,20 @@ function normalizeClientSearch(value) {
 function clientAccountPrefix(address) {
   return normalizeClientSearch(address).replace(/[^A-Z]/g, "").slice(0,3);
 }
-function nextClientAccount(address) {
+function nextClientAccount(address, additionalAccounts=[]) {
   const prefix=clientAccountPrefix(address);
   if (prefix.length!==3) return "";
-  const used=new Set(db.clients.map(c=>{
-    const match=String(c.account || "").toUpperCase().match(new RegExp("^"+prefix+"-(\\d{3})$"));
-    return match?Number(match[1]):null;
-  }).filter(Number.isInteger));
-  for (let number=1; number<=999; number++) if (!used.has(number)) return prefix+"-"+String(number).padStart(3,"0");
-  return "";
+  const accounts=[
+    ...db.clients.map(c=>c.account),
+    ...additionalAccounts
+  ];
+  let highest=0;
+  for (const account of accounts) {
+    const match=String(account || "").toUpperCase().match(new RegExp("^"+prefix+"-(\\d{3})$"));
+    if (match) highest=Math.max(highest,Number(match[1]));
+  }
+  if (highest>=999) return "";
+  return prefix+"-"+String(highest+1).padStart(3,"0");
 }
 function clientsView() {
   const terms=normalizeClientSearch(clientQuery).split(/\s+/).filter(Boolean);
@@ -1523,10 +1528,17 @@ async function importCSV(input) {
       try {
         const name=get(row,"name");
         if (!name) throw Error("Name is required.");
-        const account=get(row,"account_number");
-        if (account && known.has(account)) throw Error("Duplicate account number.");
-        if (!account && knownNames.has(name.toLowerCase()))
+        const suppliedAccount=get(row,"account_number");
+        if (suppliedAccount && known.has(suppliedAccount))
+          throw Error("Duplicate account number.");
+        if (!suppliedAccount && knownNames.has(name.toLowerCase()))
           throw Error("A client with this name already exists; add an account number to distinguish them.");
+        const address=get(row,"address");
+        const account=suppliedAccount || nextClientAccount(
+          address,staged.map(client=>client.account)
+        );
+        if (!account)
+          throw Error("Address must contain at least three letters to generate an account number, or this address has reached 999 clients.");
         let dueText=get(row,"due_day");
         const dueDateText=get(row,"due_date");
         if (!dueText && dueDateText) {
@@ -1547,13 +1559,13 @@ async function importCSV(input) {
         const fee=cents(get(row,"monthly_fee"),true);
         const opening=cents(get(row,"opening_balance") || "0");
         staged.push({
-          id:uuid(),name,account,address:get(row,"address"),phone:get(row,"phone"),
+          id:uuid(),name,account,address,phone:get(row,"phone"),
           start,opening,openingDate:start?`${start}-01`:today(),
           schedules:[{
             from:start || thisMonth(),plan:get(row,"internet_plan"),fee,due
           }]
         });
-        if (account) known.add(account);
+        known.add(account);
         knownNames.add(name.toLowerCase());
       } catch(error) {
         throw Error(`CSV row ${index+2}: ${error.message}`);
