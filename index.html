@@ -560,7 +560,8 @@ function balance(clientId,day=today()) {
 }
 function overdue(clientId,day=today()) {
   return allocation(clientId)
-    .filter(i=>i.due<day).reduce((total,i)=>total+i.remaining,0);
+    .filter(i=>i.month===monthOf(day) && i.due<day)
+    .reduce((total,i)=>total+i.remaining,0);
 }
 function cashHeld(id) {
   const staff=db.users?.find(u=>u.id===id);
