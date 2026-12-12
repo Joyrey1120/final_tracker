@@ -1443,7 +1443,7 @@ function remindersView() {
   const rows=[];
   for (const c of db.clients) {
     for (const i of allocation(c.id)) {
-      if (!i.remaining) continue;
+      // Fresh-start reminders show only current-month bills; never surface November carryover.\n      if (i.month!==thisMonth() || !i.remaining) continue;
       if (i.due<=next) rows.push(`<tr>
         <td>${esc(c.name)}</td><td>${esc(i.due)}</td>
         <td>${money(i.remaining)}</td><td>
