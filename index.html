@@ -697,17 +697,48 @@ function clientAccountPrefix(address) {
 function nextClientAccount(address, additionalAccounts=[]) {
   const prefix=clientAccountPrefix(address);
   if (prefix.length!==3) return "";
-  const accounts=[
-    ...db.clients.map(c=>c.account),
-    ...additionalAccounts
-  ];
+  const accounts=[...db.clients.map(c=>c.account),...additionalAccounts];
   let highest=0;
   for (const account of accounts) {
     const match=String(account || "").toUpperCase().match(new RegExp("^"+prefix+"-(\\d{3})$"));
     if (match) highest=Math.max(highest,Number(match[1]));
   }
-  if (highest>=999) return "";
-  return prefix+"-"+String(highest+1).padStart(3,"0");
+  return highest>=999 ? "" : prefix+"-"+String(highest+1).padStart(3,"0");
+}
+function buildAlphabeticalAccountMap(clients) {
+  const groups=new Map();
+  for (const client of clients) {
+    const prefix=clientAccountPrefix(client.address);
+    if (prefix.length!==3) throw Error("Cannot number "+(client.name||"a client")+": its address must contain at least three letters.");
+    if (!groups.has(prefix)) groups.set(prefix,[]);
+    groups.get(prefix).push(client);
+  }
+  const assignments=new Map();
+  for (const [prefix,group] of groups) {
+    group.sort((a,b)=>
+      normalizeClientSearch(a.name).localeCompare(normalizeClientSearch(b.name),"en") ||
+      normalizeClientSearch(a.address).localeCompare(normalizeClientSearch(b.address),"en") ||
+      String(a.id).localeCompare(String(b.id))
+    );
+    if (group.length>999) throw Error("The "+prefix+" group has more than 999 clients.");
+    group.forEach((client,index)=>assignments.set(client.id,prefix+"-"+String(index+1).padStart(3,"0")));
+  }
+  return assignments;
+}
+function applyAlphabeticalAccountNumbers(clients,assignments) {
+  for (const client of clients) client.account=assignments.get(client.id);
+}
+function renumberClientsAlphabetically() {
+  requireAdmin();
+  if (!db.clients.length) return notify("There are no clients to number.");
+  let assignments;
+  try { assignments=buildAlphabeticalAccountMap(db.clients); }
+  catch(error) { return notify(error.message); }
+  const changed=db.clients.filter(c=>c.account!==assignments.get(c.id)).length;
+  if (!changed) return notify("Account numbers are already in alphabetical order.");
+  if (!confirm("Reassign account numbers for "+db.clients.length+" clients alphabetically by full name within each address prefix? Payment and billing history will remain linked to each client.")) return;
+  applyAlphabeticalAccountNumbers(db.clients,assignments);
+  commit("Client account numbers reordered alphabetically by name",String(changed)+" account numbers changed");
 }
 function clientsView() {
   const terms=normalizeClientSearch(clientQuery).split(/\s+/).filter(Boolean);
@@ -721,6 +752,7 @@ function clientsView() {
       value="${esc(clientQuery)}" oninput="searchClients(this.value)">
     ${admin()?`<button class="primary" onclick="clientForm()">Add client</button>
       <button onclick="document.getElementById('csvFile').click()">Import CSV</button>
+      <button onclick="renumberClientsAlphabetically()">Sort account numbers A–Z</button>
       <input id="csvFile" type="file" accept=".csv" hidden onchange="importCSV(this)">`:""}
     </div><div class="card">${table(
       ["Name / Account","Contact","Plan / Monthly due","Due day","Balance","Actions"],
@@ -837,8 +869,11 @@ function clientForm(id="") {
       name,address,phone:f.get("phone").trim(),account
     };
     const schedule={plan:f.get("plan").trim(),fee,due};
+    const proposedClients=c ? db.clients.map(x=>x.id===id?{...x,...profile}:x) : [...db.clients,{id:"__new_client__",...profile}];
+    const accountAssignments=buildAlphabeticalAccountMap(proposedClients);
     if (c) {
       Object.assign(c,profile);
+      applyAlphabeticalAccountNumbers(db.clients,accountAssignments);
       if (!s || s.plan!==schedule.plan || s.fee!==fee || s.due!==due) {
         const from=nextMonth(thisMonth());
         c.schedules=c.schedules.filter(x=>x.from!==from);
@@ -855,6 +890,7 @@ function clientForm(id="") {
         schedules:[{...schedule,from:start || thisMonth()}]
       };
       db.clients.push(created);
+      applyAlphabeticalAccountNumbers(db.clients,accountAssignments);
       commit("Client created",created.id);
     }
   });
@@ -1572,8 +1608,10 @@ async function importCSV(input) {
       }
     });
     if (!staged.length) throw Error("No clients found.");
-    if (!confirm(`Validated ${staged.length} clients. Import all of them?`)) return;
+    const accountAssignments=buildAlphabeticalAccountMap([...db.clients,...staged]);
+    if (!confirm(`Validated ${staged.length} clients. Import all of them? Account numbers for all clients will be sorted alphabetically by full name within each address prefix.`)) return;
     db.clients.push(...staged);
+    applyAlphabeticalAccountNumbers(db.clients,accountAssignments);
     commit("Clients imported",String(staged.length));
     notify(`${staged.length} clients imported.`);
   } catch(error) { notify(error.message); }
