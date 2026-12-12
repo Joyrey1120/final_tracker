@@ -692,7 +692,9 @@ function normalizeClientSearch(value) {
   return String(value || "").normalize("NFKD").toUpperCase().replace(/[^A-Z0-9]+/g, " ").trim();
 }
 function clientAccountPrefix(address) {
-  return normalizeClientSearch(address).replace(/[^A-Z]/g, "").slice(0,3);
+  // Keep every client numberable even when an address has fewer than three letters.
+  // Missing positions are padded with X (e.g. ABX, AXX, XXX).
+  return normalizeClientSearch(address).replace(/[^A-Z]/g, "").slice(0,3).padEnd(3,"X");
 }
 function nextClientAccount(address, additionalAccounts=[]) {
   const prefix=clientAccountPrefix(address);
