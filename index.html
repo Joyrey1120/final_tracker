@@ -716,8 +716,8 @@ function buildAlphabeticalAccountMap(clients) {
   const assignments=new Map();
   for (const [prefix,group] of groups) {
     group.sort((a,b)=>
-      normalizeClientSearch(a.name).localeCompare(normalizeClientSearch(b.name),"en") ||
       normalizeClientSearch(a.address).localeCompare(normalizeClientSearch(b.address),"en") ||
+      normalizeClientSearch(a.name).localeCompare(normalizeClientSearch(b.name),"en") ||
       String(a.id).localeCompare(String(b.id))
     );
     if (group.length>999) throw Error("The "+prefix+" group has more than 999 clients.");
@@ -736,9 +736,9 @@ function renumberClientsAlphabetically() {
   catch(error) { return notify(error.message); }
   const changed=db.clients.filter(c=>c.account!==assignments.get(c.id)).length;
   if (!changed) return notify("Account numbers are already in alphabetical order.");
-  if (!confirm("Reassign account numbers for "+db.clients.length+" clients alphabetically by full name within each address prefix? Payment and billing history will remain linked to each client.")) return;
+  if (!confirm("Reassign account numbers for "+db.clients.length+" clients grouped by full address, with clients at the same address sorted alphabetically by full name? Payment and billing history will remain linked to each client.")) return;
   applyAlphabeticalAccountNumbers(db.clients,assignments);
-  commit("Client account numbers reordered alphabetically by name",String(changed)+" account numbers changed");
+  commit("Client account numbers grouped by address and sorted by name",String(changed)+" account numbers changed");
 }
 function clientsView() {
   const terms=normalizeClientSearch(clientQuery).split(/\s+/).filter(Boolean);
