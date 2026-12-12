@@ -512,6 +512,7 @@ function paymentNet(clientId) {
    existing invoices. Monthly charges become available in their billing month. */
 function ensureBills() {
   let changed=false;
+  const currentMonth=thisMonth();
   for (const c of db.clients) {
     if (c.opening>0 && !db.invoices.some(i=>i.key===`${c.id}:opening`)) {
       db.invoices.push({
@@ -522,7 +523,12 @@ function ensureBills() {
       changed=true;
     }
     if (c.active===false || !c.start || !c.schedules.length) continue;
-    for (let m=c.start; m<=thisMonth(); m=nextMonth(m)) {
+    // A fresh billing start prevents deleted prior-month invoices from being recreated.
+    if (c.start<currentMonth) {
+      c.start=currentMonth;
+      changed=true;
+    }
+    for (let m=c.start; m<=currentMonth; m=nextMonth(m)) {
       const s=[...c.schedules].reverse().find(s=>s.from<=m);
       if (!s || s.fee===null || !s.due) continue;
       const key=`${c.id}:${m}`;
@@ -546,8 +552,11 @@ function allocation(clientId) {
       return {...i, remaining:i.amount-applied};
     });
 }
-function balance(clientId) {
-  return sum(db.invoices.filter(i=>i.clientId===clientId))-paymentNet(clientId);
+function balance(clientId,day=today()) {
+  // Current balance means only this month's unpaid bills already past due.
+  return allocation(clientId)
+    .filter(i=>i.month===monthOf(day) && i.due<day)
+    .reduce((total,i)=>total+i.remaining,0);
 }
 function overdue(clientId,day=today()) {
   return allocation(clientId)
@@ -1085,8 +1094,9 @@ function calendarForecast(month) {
 
     // Generate temporary monthly bills for this calendar forecast.
     if (c.active!==false && c.start && c.schedules.length) {
+      const billingStart=c.start<thisMonth()?thisMonth():c.start;
       for (
-        let billingMonth = c.start;
+        let billingMonth = billingStart;
         billingMonth <= month;
         billingMonth = nextMonth(billingMonth)
       ) {
@@ -1135,8 +1145,12 @@ function calendarForecast(month) {
 
     result.set(c.id, {
       bills: allocated,
-      // A negative balance means the client has account credit.
-      balance: sum(bills) - paymentNet(c.id)
+      // Current-month outstanding excludes bills not yet past due.
+      // Future months remain projections, not overdue balances.
+      balance: allocated
+        .filter(bill => bill.month === month &&
+          (month > thisMonth() || bill.due < today()))
+        .reduce((total,bill) => total + bill.remaining, 0)
     });
   }
 
