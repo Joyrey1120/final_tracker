@@ -758,6 +758,10 @@ function clientsView() {
     const due=c.schedules.at(-1)?.due;
     const searchable=normalizeClientSearch([c.name,c.account,c.phone,c.address,due,due==null?"":"due "+due].join(" "));
     return terms.every(term=>searchable.includes(term));
+  }).sort((a,b)=>{
+    const dueA=Number(a.schedules.at(-1)?.due)||99;
+    const dueB=Number(b.schedules.at(-1)?.due)||99;
+    return dueA-dueB || a.name.localeCompare(b.name);
   });
   return `<h2>Clients</h2><div class="toolbar">
     <input type="search" aria-label="Search clients by name, account, phone, address, or due day" placeholder="Search name, account, phone, address, or due day"
@@ -1180,13 +1184,16 @@ function calendarView() {
       `${calendarMonth}-${String(day).padStart(2, "0")}`;
 
     const billsDue = allBills.filter(bill => bill.due === date);
-    const dueClients = new Set(billsDue.map(bill => bill.clientId));
-
-    const unpaidClients = new Set(
-      billsDue
-        .filter(bill => bill.remaining > 0)
-        .map(bill => bill.clientId)
-    );
+    const clientDueTotals = new Map();
+    for (const bill of billsDue) {
+      const current=clientDueTotals.get(bill.clientId) || {remaining:0};
+      current.remaining += bill.remaining;
+      clientDueTotals.set(bill.clientId,current);
+    }
+    const dueCount = clientDueTotals.size;
+    const paidCount = [...clientDueTotals.values()]
+      .filter(client => client.remaining <= 0).length;
+    const unpaidCount = dueCount-paidCount;
 
     const collections = sum(
       entries.filter(payment => payment.date === date)
@@ -1198,8 +1205,8 @@ function calendarView() {
         onclick="selectDay('${date}')"
       >
         <strong>${day}</strong>
-        <small>${dueClients.size} clients due</small>
-        <small>${unpaidClients.size} unpaid</small>
+        <small>${dueCount} clients due</small>
+        <small>${paidCount} paid · ${unpaidCount} unpaid</small>
         <small>${money(collections)} collected</small>
       </button>
     `;
@@ -1441,15 +1448,25 @@ function remindersView() {
   tomorrow.setUTCDate(tomorrow.getUTCDate()+1);
   const next=tomorrow.toISOString().slice(0,10);
   const rows=[];
+  const reminderItems=[];
   for (const c of db.clients) {
     for (const i of allocation(c.id)) {
-      // Fresh-start reminders show only current-month bills; never surface November carryover.\n      if (i.month!==thisMonth() || !i.remaining) continue;
-      if (i.due<=next) rows.push(`<tr>
-        <td>${esc(c.name)}</td><td>${esc(i.due)}</td>
-        <td>${money(i.remaining)}</td><td>
-        ${i.due<today()?"Overdue":i.due===today()?"Due today":"Due tomorrow"}
-        </td></tr>`);
+      // Show only current-month unpaid bills; never surface November carryover.
+      if (i.month!==thisMonth() || !i.remaining) continue;
+      if (i.due<=next) reminderItems.push({client:c,invoice:i});
     }
+  }
+  // Newest due date first; same-day entries are sorted by client name.
+  reminderItems.sort((a,b)=>
+    b.invoice.due.localeCompare(a.invoice.due) ||
+    a.client.name.localeCompare(b.client.name)
+  );
+  for (const {client:c,invoice:i} of reminderItems) {
+    rows.push(`<tr>
+      <td>${esc(c.name)}</td><td>${esc(i.due)}</td>
+      <td>${money(i.remaining)}</td><td>
+      ${i.due<today()?"Overdue":i.due===today()?"Due today":"Due tomorrow"}
+      </td></tr>`);
   }
   return `<h2>Staff reminders</h2><div class="card">
     ${table(["Client","Due date","Unpaid amount","Reminder"],rows)}
